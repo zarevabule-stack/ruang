@@ -52,7 +52,9 @@ describe('access code', () => {
 
     const saved = await readFile(join(dir, 'access.json'), 'utf8')
     expect(saved).not.toContain(CODE)
-    expect((await stat(join(dir, 'access.json'))).mode & 0o777).toBe(0o600)
+    // POSIX file modes are a no-op on Windows (chmod does not enforce 0600), so the guard only
+    // applies where the mode would actually restrict other users on the machine.
+    if (process.platform !== 'win32') expect((await stat(join(dir, 'access.json'))).mode & 0o777).toBe(0o600)
   })
 
   it('unlocks with the code, remembers the device for 7 days on request, and locks again', async () => {

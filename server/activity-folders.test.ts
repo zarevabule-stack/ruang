@@ -11,6 +11,21 @@ const emptyBoard = { tasks: { availability: 'available' as const, data: [] }, fe
 const emptyActivity = { sessions: { availability: 'available' as const, data: [] }, fetchedAt: at }
 const quiet = (profile: string) => ({ profile, availability: 'available' as const, active: false, mentionsOpenCode: false })
 
+// Windows only creates symlinks with developer mode or an elevated shell, so the escape tests
+// below skip themselves instead of failing the suite with EPERM on an ordinary account.
+const symlinkSupported = (() => {
+  const base = mkdtempSync(path.join(tmpdir(), 'mc-symlink-'))
+  try {
+    writeFileSync(path.join(base, 'target.txt'), 'x')
+    symlinkSync(path.join(base, 'target.txt'), path.join(base, 'link.txt'))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})()
+
 describe('live agent activity', () => {
   it('classifies chat replies, cron runs and tool use from agent.log', () => {
     const chat = parseRecentActivity('--- ~/.hermes/logs/agent.log [since=3m] (last 80) ---\n2026-09-27 12:00:01,000 INFO [tg:1] gateway.platforms.telegram: inbound message from user\n2026-09-27 12:00:02,000 INFO [tg:1] run_agent: turn started\n')
@@ -95,31 +110,39 @@ describe('agent folders', () => {
     write(path.join(root(), 'profiles', 'default', 'memories', 'MEMORY.md'), 'remember this')
     write(path.join(root(), 'profiles', 'coder', 'SOUL.md'), 'engineer')
     write(path.join(home, '.opencode', 'config.yaml'), 'theme: dark\n')
-    symlinkSync(outside, path.join(root(), 'profiles', 'default', 'escape'))
-    symlinkSync(path.join(outside, 'secret.txt'), path.join(root(), 'profiles', 'default', 'escape.txt'))
+    if (symlinkSupported) {
+      symlinkSync(outside, path.join(root(), 'profiles', 'default', 'escape'))
+      symlinkSync(path.join(outside, 'secret.txt'), path.join(root(), 'profiles', 'default', 'escape.txt'))
+    }
   })
   afterAll(() => { rmSync(home, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) })
 
   it('resolves the Hermes root like Hermes does', () => {
-    expect(hermesRoot({}, '/home/u')).toBe('/home/u/.hermes')
-    expect(hermesRoot({ HERMES_HOME: '/home/u/.hermes/profiles/coder' }, '/home/u')).toBe('/home/u/.hermes')
-    expect(hermesRoot({ HERMES_HOME: '/opt/data/profiles/coder' }, '/home/u')).toBe('/opt/data')
-    expect(hermesRoot({ HERMES_HOME: '/opt/data' }, '/home/u')).toBe('/opt/data')
+    // path.join is platform-specific, so the expectations use it too; on Windows these resolve
+    // with backslashes and the assertions still describe the same rule.
+    expect(hermesRoot({}, '/home/u')).toBe(path.join('/home/u', '.hermes'))
+    expect(hermesRoot({ HERMES_HOME: path.join('/home/u/.hermes/profiles/coder') }, '/home/u')).toBe(path.join('/home/u', '.hermes'))
+    expect(hermesRoot({ HERMES_HOME: path.join('/opt/data/profiles/coder') }, '/home/u')).toBe(path.resolve('/opt/data'))
+    expect(hermesRoot({ HERMES_HOME: path.join('/opt/data') }, '/home/u')).toBe(path.resolve('/opt/data'))
   })
 
   it('gives every agent its own folder, never the shared Hermes root', async () => {
     const folders = await resolveAgentFolders(['default', 'coder', 'research'], {}, home)
+    const label = (...parts: string[]) => `~/${path.join(...parts)}`
     expect(folders.map((folder) => [folder.label, folder.path, folder.available])).toEqual([
-      ['default', '~/.hermes/profiles/default', true],
-      ['coder', '~/.hermes/profiles/coder', true],
-      ['research', '~/.hermes/profiles/research', false],
+      ['default', label('.hermes', 'profiles', 'default'), true],
+      ['coder', label('.hermes', 'profiles', 'coder'), true],
+      ['research', label('.hermes', 'profiles', 'research'), false],
       ['opencode', '~/.opencode', true],
     ])
     expect(folders.map(publicAgent).every((agent) => !('directory' in agent))).toBe(true)
     const lead = await listFolder(folders[0], '', excludedFor(folders[0], folders))
     const engineer = await listFolder(folders[1], '', excludedFor(folders[1], folders))
     const openCode = await listFolder(folders[3], '', excludedFor(folders[3], folders))
-    expect(lead.entries.map((entry) => entry.name)).toEqual(['escape', 'memories', '.env', 'config.yaml', 'escape.txt', 'image.bin', 'SOUL.md', 'state.db'])
+    const leadEntries = ['memories', '.env', 'config.yaml', 'image.bin', 'SOUL.md', 'state.db']
+    if (symlinkSupported) leadEntries.unshift('escape')
+    if (symlinkSupported) leadEntries.splice(leadEntries.indexOf('image.bin'), 0, 'escape.txt')
+    expect(lead.entries.map((entry) => entry.name)).toEqual(leadEntries)
     expect(engineer.entries.map((entry) => entry.name)).toEqual(['SOUL.md'])
     expect(openCode.entries.map((entry) => entry.name)).toEqual(['config.yaml'])
     expect(lead.entries.find((entry) => entry.name === '.env')?.sensitive).toBe(true)
@@ -138,7 +161,7 @@ describe('agent folders', () => {
     rmSync(stock, { recursive: true, force: true })
   })
 
-  it('refuses a non-default agent that resolves to the root or to another agent', async () => {
+  it.skipIf(!symlinkSupported)('refuses a non-default agent that resolves to the root or to another agent', async () => {
     const shared = mkdtempSync(path.join(tmpdir(), 'mc-shared-'))
     mkdirSync(path.join(shared, '.hermes', 'profiles'), { recursive: true })
     symlinkSync(path.join(shared, '.hermes'), path.join(shared, '.hermes', 'profiles', 'coder'))
@@ -159,8 +182,10 @@ describe('agent folders', () => {
     expect(env).toMatchObject({ kind: 'sensitive' })
     expect(env.content).toBeUndefined()
     expect((await readFolderFile(lead, 'image.bin')).kind).toBe('binary')
-    await expect(readFolderFile(lead, 'escape.txt')).rejects.toMatchObject({ status: 403 })
-    await expect(listFolder(lead, 'escape')).rejects.toMatchObject({ status: 403 })
+    if (symlinkSupported) {
+      await expect(readFolderFile(lead, 'escape.txt')).rejects.toMatchObject({ status: 403 })
+      await expect(listFolder(lead, 'escape')).rejects.toMatchObject({ status: 403 })
+    }
     await expect(readFolderFile(lead, '../coder/SOUL.md')).rejects.toMatchObject({ status: 403 })
     await expect(readFolderFile(lead, '../../config.yaml')).rejects.toBeInstanceOf(FolderError)
     expect(safeRelativePath('/memories//')).toBe('memories')
