@@ -18,7 +18,7 @@ export interface Profile { name: string; model: string; gateway: GatewayState }
 export interface Source<T> {
   availability: Availability
   data: T
-  error?: { code: 'COMMAND_FAILED' | 'TIMEOUT' | 'LOCKED'; message: string }
+  error?: { code: 'COMMAND_FAILED' | 'TIMEOUT' | 'LOCKED' | 'MISSING'; message: string }
 }
 export interface RuntimeSnapshot {
   profiles: Source<Profile[]>
@@ -96,8 +96,9 @@ export interface UsageSnapshot {
   fetchedAt: string
 }
 export interface CountSource { availability: Availability; total: number }
-export interface CommandLogEntry { command: string; ok: boolean; durationMs: number; at: string; error?: string }
-export interface CommandHealth { total: number; failed: number; averageMs: number }
+export interface CommandLogEntry { command: string; ok: boolean; missing?: boolean; durationMs: number; at: string; error?: string }
+/** `failed` counts real failures; a tool that is simply not installed is `missing`, not broken. */
+export interface CommandHealth { total: number; failed: number; missing: number; averageMs: number }
 export interface CommandLogSnapshot { entries: CommandLogEntry[]; health: CommandHealth; fetchedAt: string }
 export interface DashboardSnapshot {
   runtime: RuntimeSnapshot
@@ -120,7 +121,7 @@ interface RunOptions { /** stdout of a non-zero exit that is an expected empty s
 
 /** Error thrown by the command runner. Carries stdout so a caller can recognise a benign non-zero exit. */
 export class CommandError extends Error {
-  constructor(message: string, readonly code: 'COMMAND_FAILED' | 'TIMEOUT', readonly stdout = '') { super(message) }
+  constructor(message: string, readonly code: 'COMMAND_FAILED' | 'TIMEOUT' | 'MISSING', readonly stdout = '') { super(message) }
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +447,7 @@ function describeFailure(error: unknown): CommandError {
   const detail = (error ?? {}) as { code?: unknown; killed?: boolean; signal?: unknown; stdout?: unknown; message?: unknown }
   const stdout = typeof detail.stdout === 'string' ? detail.stdout : ''
   if (detail.killed || detail.signal === 'SIGTERM' || /timed? ?out/i.test(String(detail.message ?? ''))) return new CommandError('Read timed out.', 'TIMEOUT', stdout)
-  if (detail.code === 'ENOENT') return new CommandError('Command not installed or not on PATH.', 'COMMAND_FAILED', stdout)
+  if (detail.code === 'ENOENT') return new CommandError('Command not installed or not on PATH.', 'MISSING', stdout)
   if (detail.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return new CommandError('Command output exceeded the read limit.', 'COMMAND_FAILED', stdout)
   if (typeof detail.code === 'number') return new CommandError(`Command exited with code ${detail.code}.`, 'COMMAND_FAILED', stdout)
   return new CommandError('Read command was unavailable.', 'COMMAND_FAILED', stdout)
@@ -473,16 +474,23 @@ async function systemRun(file: string, args: string[], options: RunOptions = {})
     } catch (error) {
       const failure = describeFailure(error)
       const benign = options.benign?.test(failure.stdout) ?? false
-      recordCommand({ command, ok: benign, durationMs: Date.now() - started, at: new Date(started).toISOString(), ...(benign ? {} : { error: failure.message }) })
+      const missing = failure.code === 'MISSING'
+      recordCommand({ command, ok: benign || missing, missing: missing || undefined, durationMs: Date.now() - started, at: new Date(started).toISOString(), ...(benign || missing ? {} : { error: failure.message }) })
       throw failure
     }
   })
 }
 
+/** Counts a read that could not run because the tool is missing separately from a real failure. */
+export function summarizeCommandLog(entries: CommandLogEntry[]): CommandHealth {
+  const failed = entries.filter((entry) => !entry.ok && !entry.missing).length
+  const missing = entries.filter((entry) => entry.missing).length
+  const averageMs = entries.length ? Math.round(entries.reduce((sum, entry) => sum + entry.durationMs, 0) / entries.length) : 0
+  return { total: entries.length, failed, missing, averageMs }
+}
+
 function commandHealth(): CommandHealth {
-  const failed = commandLog.filter((entry) => !entry.ok).length
-  const averageMs = commandLog.length ? Math.round(commandLog.reduce((sum, entry) => sum + entry.durationMs, 0) / commandLog.length) : 0
-  return { total: commandLog.length, failed, averageMs }
+  return summarizeCommandLog(commandLog)
 }
 
 export function getCommandLog(): CommandLogSnapshot {

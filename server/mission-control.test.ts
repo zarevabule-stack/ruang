@@ -12,6 +12,7 @@ import {
   parseProfiles,
   parseSessions,
   parseSkills,
+  summarizeCommandLog,
 } from './mission-control.js'
 
 describe('Hermes output parsers', () => {
@@ -270,5 +271,25 @@ describe('calendar across profiles', () => {
       return 'No scheduled jobs.\n'
     })
     expect(calls.flat()).not.toContain('--evil')
+  })
+})
+
+describe('command log summary', () => {
+  it('counts only real failures in failed, not missing tools', () => {
+    expect(summarizeCommandLog([
+      { command: 'hermes profile list', ok: true, durationMs: 1000, at: '2026-01-01T00:00:00Z' },
+      { command: 'opencode --version', ok: true, missing: true, durationMs: 5, at: '2026-01-01T00:00:00Z' },
+      { command: 'hermes memory', ok: false, durationMs: 2000, at: '2026-01-01T00:00:00Z', error: 'Read timed out.' },
+    ])).toEqual({ total: 3, failed: 1, missing: 1, averageMs: 1002 })
+  })
+
+  it('treats ok-without-missing as healthy', () => {
+    expect(summarizeCommandLog([
+      { command: 'hermes profile list', ok: true, durationMs: 1000, at: '2026-01-01T00:00:00Z' },
+    ])).toEqual({ total: 1, failed: 0, missing: 0, averageMs: 1000 })
+  })
+
+  it('returns zeros for an empty log', () => {
+    expect(summarizeCommandLog([])).toEqual({ total: 0, failed: 0, missing: 0, averageMs: 0 })
   })
 })

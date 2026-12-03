@@ -32,7 +32,7 @@ export function Stats({ dashboard, pending = false, onNavigate }: { dashboard: D
       <StatTile label="Recent sessions" value={availableCount(activity)} detail={channels.activeSessions !== undefined ? `${channels.activeSessions} active now` : 'Last 20 listed'} onClick={go('Activity')}/>
       <StatTile label="Enabled skills" value={availableCount(knowledge)} detail={knowledge.availability === 'available' ? `${Object.keys(knowledge.byCategory).length} categories` : undefined} onClick={go('Folders')}/>
       <StatTile label="Channels" value={availableCount(channels, 'configured')} detail={channels.availability === 'available' ? `${channels.connected} connected` : undefined} />
-      <StatTile label="CLI reads" value={formatNumber(commands.total)} detail={`${commands.failed} failed · ${commands.averageMs} ms avg`} onClick={go('Logs')}/>
+      <StatTile label="CLI reads" value={formatNumber(commands.total)} detail={`${commands.failed} failed${commands.missing > 0 ? ` · ${commands.missing} not installed` : ''} · ${commands.averageMs} ms avg`} onClick={go('Logs')}/>
     </section>
 
     <TokenUsage/>

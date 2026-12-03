@@ -85,7 +85,7 @@ export interface UsageSnapshot {
   fetchedAt: string
 }
 export interface CountSource { availability: Availability; total: number }
-export interface CommandHealth { total: number; failed: number; averageMs: number }
+export interface CommandHealth { total: number; failed: number; missing: number; averageMs: number }
 export interface DashboardSnapshot {
   runtime: RuntimeSnapshot
   tasks: CountSource & { byStatus: Record<string, number>; assigned: number }
@@ -97,7 +97,7 @@ export interface DashboardSnapshot {
   commands: CommandHealth
   fetchedAt: string
 }
-export interface CommandLogEntry { command: string; ok: boolean; durationMs: number; at: string; error?: string }
+export interface CommandLogEntry { command: string; ok: boolean; missing?: boolean; durationMs: number; at: string; error?: string }
 export interface CommandLogSnapshot { entries: CommandLogEntry[]; health: CommandHealth; fetchedAt: string }
 export type LogLevel = 'ERROR' | 'WARNING' | 'INFO' | 'DEBUG' | 'OTHER'
 export interface LogLine { text: string; level: LogLevel }
