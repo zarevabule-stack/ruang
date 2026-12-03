@@ -1,5 +1,7 @@
 import { execFile as execFileCallback } from 'node:child_process'
 import { promisify } from 'node:util'
+import { createReadLimiter } from './read-limiter.js'
+import { createCachedSource } from './cache-source.js'
 
 const execFile = promisify(execFileCallback)
 const CACHE_MS = 45_000
@@ -454,37 +456,27 @@ function describeFailure(error: unknown): CommandError {
 // that fans out to a dozen of them at once would make every one of them slower.
 // Reads queue behind this cap instead; cached snapshots keep the UI responsive.
 const MAX_CONCURRENT_READS = 3
-let activeReads = 0
-const readWaiters: Array<() => void> = []
-async function acquireReadSlot(): Promise<void> {
-  if (activeReads >= MAX_CONCURRENT_READS) await new Promise<void>((resolve) => readWaiters.push(resolve))
-  activeReads += 1
-}
-function releaseReadSlot(): void {
-  activeReads -= 1
-  readWaiters.shift()?.()
-}
+const readLimiter = createReadLimiter(MAX_CONCURRENT_READS)
 
 async function systemRun(file: string, args: string[], options: RunOptions = {}): Promise<string> {
   const started = Date.now()
   const command = [file, ...args].join(' ')
-  await acquireReadSlot()
-  try {
-    const { stdout } = await execFile(file, args, {
-      timeout: COMMAND_TIMEOUT_MS,
-      maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, NO_COLOR: '1', TERM: 'dumb', COLUMNS: '200', PYTHONIOENCODING: 'utf-8' },
-    })
-    recordCommand({ command, ok: true, durationMs: Date.now() - started, at: new Date(started).toISOString() })
-    return stdout
-  } catch (error) {
-    const failure = describeFailure(error)
-    const benign = options.benign?.test(failure.stdout) ?? false
-    recordCommand({ command, ok: benign, durationMs: Date.now() - started, at: new Date(started).toISOString(), ...(benign ? {} : { error: failure.message }) })
-    throw failure
-  } finally {
-    releaseReadSlot()
-  }
+  return readLimiter.run(async () => {
+    try {
+      const { stdout } = await execFile(file, args, {
+        timeout: COMMAND_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, NO_COLOR: '1', TERM: 'dumb', COLUMNS: '200', PYTHONIOENCODING: 'utf-8' },
+      })
+      recordCommand({ command, ok: true, durationMs: Date.now() - started, at: new Date(started).toISOString() })
+      return stdout
+    } catch (error) {
+      const failure = describeFailure(error)
+      const benign = options.benign?.test(failure.stdout) ?? false
+      recordCommand({ command, ok: benign, durationMs: Date.now() - started, at: new Date(started).toISOString(), ...(benign ? {} : { error: failure.message }) })
+      throw failure
+    }
+  })
 }
 
 function commandHealth(): CommandHealth {
@@ -997,27 +989,7 @@ export function buildDashboard(parts: { runtime: RuntimeSnapshot; board: TaskBoa
 // ---------------------------------------------------------------------------
 // Cached accessors. Concurrent callers share one in-flight read per source.
 
-function cachedSource<T>(collect: () => Promise<T>, ttl = CACHE_MS) {
-  // Stale-while-revalidate: once an entry exists we always serve it
-  // immediately and refresh in the background, so concurrent dashboard polls
-  // never pile up waiting on a slow CLI run. `forceFresh` bypasses this and
-  // awaits a fresh read — used only by the manual `?fresh=1` refresh.
-  let entry: { value: T; expires: number } | undefined
-  let inflight: Promise<T> | undefined
-  const refresh = (): Promise<T> => {
-    inflight ??= collect().then((value) => {
-      entry = { value, expires: Date.now() + ttl }
-      return value
-    }).finally(() => { inflight = undefined })
-    return inflight
-  }
-  const get = (now = Date.now(), forceFresh = false): Promise<T> => {
-    if (entry && entry.expires > now && !forceFresh) return Promise.resolve(entry.value)
-    if (entry && !forceFresh) { void refresh().catch(() => {}); return Promise.resolve(entry.value) }
-    return refresh()
-  }
-  return Object.assign(get, { clear: () => { entry = undefined; inflight = undefined } })
-}
+const cachedSource = <T>(collect: () => Promise<T>, ttl = CACHE_MS) => createCachedSource(collect, ttl)
 
 const runtimeSource = cachedSource(() => collectSnapshot())
 const taskBoardSource = cachedSource(() => collectTaskBoard())

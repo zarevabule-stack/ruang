@@ -53,6 +53,8 @@ export interface CrewSnapshot {
   unmapped: string[]
   missing: string[]
   unconfigured: boolean
+  /** False when the profile list itself could not be read, so `exists` proves nothing. */
+  profilesAvailable: boolean
   fetchedAt: string
 }
 

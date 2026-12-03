@@ -38,8 +38,9 @@ const privacyOf = installProfileLock(app)
 // exists, so a route mounted before it would answer without the code.
 app.get('/api/crew', async (_request, response) => {
   const runtime = await getSnapshot()
-  const profiles = runtime.profiles.availability === 'available' ? runtime.profiles.data.map((profile) => profile.name) : []
-  response.json(resolveCrew(profiles))
+  const available = runtime.profiles.availability === 'available'
+  const profiles = available ? runtime.profiles.data.map((profile) => profile.name) : []
+  response.json(resolveCrew(profiles, available))
 })
 
 // `?fresh=1` (manual refresh) drops every cached snapshot so the read hits the CLI again;

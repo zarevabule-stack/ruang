@@ -16,4 +16,12 @@ describe('crew', () => {
     expect(roleOf('default', crew.members)?.role).toBe('Agen Utama')
     expect(roleOf('nobody', crew.members)).toBeUndefined()
   })
+
+  it('does not report a failed profile read as missing profiles', () => {
+    const crew = resolveCrew([], false)
+    expect(crew.profilesAvailable).toBe(false)
+    // Every member still shows, but none is flagged missing — a CLI failure is not "not created".
+    expect(crew.missing).toEqual([])
+    expect(crew.members.map((member) => member.profile).sort()).toEqual(['coder', 'default', 'lead'])
+  })
 })

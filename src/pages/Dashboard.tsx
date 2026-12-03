@@ -17,13 +17,14 @@ function orderedCrew(crew: CrewSnapshot) {
   return [...crew.members].sort((left, right) => depth(left.profile) - depth(right.profile))
 }
 
-function CrewChain({ crew }: { crew: CrewSnapshot | null }) {
+function CrewChain({ crew, failure }: { crew: CrewSnapshot | null; failure?: string }) {
+  if (failure) return <section className="empty-state" role="alert"><h2>Not Available</h2><p>Struktur crew tidak bisa dibaca: {failure}</p></section>
   if (!crew) return <p className="muted">Reading the crew structure...</p>
   const members = orderedCrew(crew)
   return <>
     <div className="chain" aria-label="Reporting chain">
       KAU<i>→</i>
-      {members.map((member, index) => <span key={member.profile} className={member.exists ? undefined : 'muted'}>{member.role}{!member.exists ? ' (belum dibuat)' : ''}{index < members.length - 1 && <i>→</i>}</span>)}
+      {members.map((member, index) => <span key={member.profile} className={member.exists ? undefined : 'muted'}>{member.role}{crew.profilesAvailable && !member.exists ? ' (belum dibuat)' : ''}{index < members.length - 1 && <i>→</i>}</span>)}
     </div>
     <dl className="crew-roles">
       {members.map((member) => <div key={member.profile}>
@@ -33,6 +34,7 @@ function CrewChain({ crew }: { crew: CrewSnapshot | null }) {
     </dl>
     {crew.unmapped.length > 0 && <p className="card-note"><b>{crew.unmapped.length} profil tanpa peran:</b> {crew.unmapped.join(', ')}. Tambahkan ke <code>crew.json</code> untuk menampilkannya di rantai ini.</p>}
     {crew.unconfigured && <p className="card-note">Berkas <code>crew.json</code> tidak terbaca. Struktur peran belum dideklarasikan.</p>}
+    {!crew.profilesAvailable && <p className="card-note">Daftar profil Hermes tidak terbaca, jadi status tiap peran belum diketahui. Ini kegagalan baca, bukan profil yang belum dibuat.</p>}
   </>
 }
 
@@ -42,7 +44,7 @@ export function Dashboard({ dashboard, pending = false, onNavigate }: { dashboar
     <PageTitle eyebrow="MISSION CONTROL" title="Dashboard">Satu layar untuk tim AI-mu: siapa bekerja, apa yang dikerjakan, apa yang menunggu, dan apa yang dijadwalkan. Semua angka dibaca langsung dari Hermes.</PageTitle>
     <section className="card crew-card">
       <p className="eyebrow">STRUKTUR KERJA</p>
-      <CrewChain crew={crew.status === 'ready' ? crew.data : null}/>
+      <CrewChain crew={crew.status === 'ready' ? crew.data : null} failure={crew.status === 'failed' ? crew.message ?? 'The crew endpoint could not be reached.' : undefined}/>
     </section>
     <Stats dashboard={dashboard} pending={pending} onNavigate={onNavigate}/>
   </>

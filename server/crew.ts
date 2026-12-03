@@ -29,11 +29,10 @@ export interface CrewSnapshot {
   missing: string[]
   /** True when crew.json is missing or unreadable. */
   unconfigured: boolean
+  /** False when the profile list itself could not be read, so `exists` proves nothing. */
+  profilesAvailable: boolean
   fetchedAt: string
 }
-
-/** Roles the mission-control workflow expects, in reporting order. */
-export const ROLE_ORDER = ['Agen Utama', 'Insinyur Utama', 'Kode', 'reviewer', 'other'] as const
 
 const crewFile = [new URL('../crew.json', import.meta.url), new URL('../../crew.json', import.meta.url)].map((url) => fileURLToPath(url)).find((path) => existsSync(path))
 
@@ -63,14 +62,18 @@ function readCrewFile(): { members: DeclaredMember[]; unconfigured: boolean } {
   }
 }
 
-/** Combines the declared crew with the profiles Hermes actually reports. */
-export function resolveCrew(profiles: string[]): CrewSnapshot {
+/**
+ * Combines the declared crew with the profiles Hermes actually reports.
+ * When the profile list could not be read, `profilesAvailable` is false and `missing` stays empty:
+ * a failed CLI read is not the same thing as a profile that was never created.
+ */
+export function resolveCrew(profiles: string[], profilesAvailable = true): CrewSnapshot {
   const { members: declared, unconfigured } = readCrewFile()
   const known = new Set(profiles)
   const members = declared.map((member) => ({ ...member, exists: known.has(member.profile) }))
-  const missing = members.filter((member) => !member.exists).map((member) => member.profile)
+  const missing = profilesAvailable ? members.filter((member) => !member.exists).map((member) => member.profile) : []
   const unmapped = profiles.filter((profile) => !declared.some((member) => member.profile === profile))
-  return { members, unmapped, missing, unconfigured, fetchedAt: new Date().toISOString() }
+  return { members, unmapped, missing, unconfigured, profilesAvailable, fetchedAt: new Date().toISOString() }
 }
 
 /** The role of one profile, or undefined when the profile is not in crew.json. */
